@@ -4,17 +4,25 @@
 # image too, which is the check its merge waits for, and pushes nothing.
 # A push to main that changes more than docs or CI releases the next patch
 # version: the image gets the semver tags and the commit gets v<version>.
-# Pushing a v* tag by hand still releases a minor or major version.
+# A minor or major version is a manual run on main with `bump` set. Every
+# pushed image carries a build provenance attestation, which homelab-apps
+# verifies before the tag moves: only a build of main rolls out.
 name: Push image
 
 "on":
   push:
     branches:
       - "main"
-    tags:
-      - "v*"
   pull_request:
   workflow_dispatch:
+    inputs:
+      bump:
+        description: Release the next minor or major version from main
+        type: choice
+        options:
+          - minor
+          - major
+        default: minor
 
 permissions:
   contents: read
@@ -31,7 +39,16 @@ jobs:
     permissions:
       contents: write
       packages: write
+      id-token: write
+      attestations: write
     steps:
+      # A run on any other ref would push that ref's build to the package.
+      - name: Refuse a manual run off main
+        if: github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main'
+        run: |
+          echo "::error::Run this workflow on main."
+          exit 1
+
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -39,23 +56,30 @@ jobs:
 
       - name: Next version
         id: version
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        env:
+          BUMP: ${{ inputs.bump }}
         run: |
           latest=$(git tag --list 'v*' --sort=-v:refname | head -n 1)
           if [ -z "$latest" ]; then
             echo "version=0.1.0" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          if git describe --exact-match --tags --match 'v*' HEAD >/dev/null 2>&1; then
+          if [ -z "$BUMP" ] && git describe --exact-match --tags --match 'v*' HEAD >/dev/null 2>&1; then
             echo "HEAD is already tagged; nothing to release."
             exit 0
           fi
-          if git diff --quiet "$latest" HEAD -- . ':!*.md' ':!.github' ':!renovate.json'; then
+          if [ -z "$BUMP" ] && git diff --quiet "$latest" HEAD -- . ':!*.md' ':!.github' ':!renovate.json'; then
             echo "Only docs or CI changed since $latest; nothing to release."
             exit 0
           fi
           IFS=. read -r major minor patch <<< "${latest#v}"
-          echo "version=$major.$minor.$((patch + 1))" >> "$GITHUB_OUTPUT"
+          case "$BUMP" in
+            major) next="$((major + 1)).0.0" ;;
+            minor) next="$major.$((minor + 1)).0" ;;
+            *) next="$major.$minor.$((patch + 1))" ;;
+          esac
+          echo "version=$next" >> "$GITHUB_OUTPUT"
 
       - name: Set up Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
@@ -80,6 +104,7 @@ jobs:
             type=sha,format=long
 
       - name: Build and push
+        id: build
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
@@ -88,6 +113,13 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+      - name: Attest build provenance
+        if: github.event_name != 'pull_request'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ghcr.io/janwelker/advent-wollbi-ch
+          subject-digest: ${{ steps.build.outputs.digest }}
 
       - name: Tag the release
         if: steps.version.outputs.version != ''
