@@ -107,7 +107,9 @@ The image is built by `.github/workflows/push-image.yml` and published to
 
 Every merge to `main` that changes more than docs or CI releases the next
 patch version: the workflow pushes the image tags and the `v<version>` git
-tag. For a minor or major release, push the `v*` tag by hand.
+tag. For a minor or major release, run the workflow on `main` with `bump`
+set. Each pushed image carries a build provenance attestation, and
+homelab-apps refuses a tag whose image was not built from `main`.
 
 A pull request builds the image as its check and pushes nothing.
 `.dockerignore` keeps `.git` and local `.env`
