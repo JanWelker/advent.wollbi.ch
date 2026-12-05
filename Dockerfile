@@ -4,7 +4,7 @@
 #
 # The builder is Debian trixie, not Alpine, because the runtime is: sharp
 # ships prebuilt binaries per libc, and a musl build would not load on glibc.
-FROM node:24-trixie-slim@sha256:83079001d4ca6bf276035aa1c7b819b9542fc87a858a4fdc52ccc014bbf92143 AS base
+FROM node:26-trixie-slim@sha256:0266f6c9d930c7e62881a56f737231ea23fc02b0e96703da0784a09032f71389 AS base
 
 FROM base AS deps
 WORKDIR /app
@@ -27,8 +27,9 @@ RUN npm run build
 RUN mkdir -p /app/.next/standalone/media
 
 # nonroot is uid 65532; the deployment runs as the same one, so the volume
-# needs no chown.
-FROM gcr.io/distroless/nodejs24-debian13:nonroot@sha256:8beef58914f2d015cc01f24e8b004761363b7613163049cb7b751eb475cfe5a7 AS runner
+# needs no chown. The Node major in the image name must match the base stage
+# and .nvmrc; Renovate moves the digest, not the name.
+FROM gcr.io/distroless/nodejs26-debian13:nonroot@sha256:077050cf9333a4f9e51239fa2d51edb4cb1d31047eb23bfc428a2b33218ddb98 AS runner
 WORKDIR /app
 ENV NODE_ENV=production
 ENV NEXT_TELEMETRY_DISABLED=1
